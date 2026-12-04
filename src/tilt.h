@@ -69,5 +69,6 @@ void  tiltService();              // НЕБЛОКИРУЮЩИЙ вызов ка�
 void  tiltCalibrate();            // запуск калибровки (из веба)
 void  tiltMoveTo(float deg);      // движение к углу (с проверкой пределов)
 void  tiltStop(bool savePos = true); // стоп; savePos=false при токовом стопе — там своя запись
+void  tiltInvalidate();           // координаты недостоверны: cal=false, next boot -> T_UNCAL
 
 #endif // TILT_H

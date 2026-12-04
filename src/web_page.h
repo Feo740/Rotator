@@ -141,8 +141,11 @@ const char index_html[] PROGMEM = R"rawliteral(
         if (m.cmd === 'scanState') {
           document.getElementById('btn-scan').classList.toggle('active', m.val == 1);
         }
-        
-                if (m.cmd === 'tiltPos') {
+        if (m.cmd === 'tiltState') {
+          tiltStateCode = m.val;   // 0 готов, 3 ошибка — мгновенно, между тактами tiltPos
+        }
+
+        if (m.cmd === 'tiltPos') {
           // угол и статус: 0 готов, 1 калибровка, 2 движение, 3 ошибка, 4 не откалиброван
           document.getElementById('tilt-line').childNodes[0].nodeValue =
             'Наклон: ' + m.val.toFixed(1) + ' град ';

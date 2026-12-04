@@ -201,13 +201,14 @@ void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client,
           }
         }
         else if (cmd == "tiltStop") {
-          // Аварийная кнопка на странице: стоп, координату сохраняем
           if (tiltState == T_MOVE || tiltState == T_CAL_HOME || tiltState == T_CAL_BACK) {
+            bool wasCal = (tiltState == T_CAL_HOME || tiltState == T_CAL_BACK);
             tiltStop(true);
-            tiltState = (tiltState == T_CAL_HOME || tiltState == T_CAL_BACK) ? T_UNCAL : T_IDLE;
-            // прерванную калибровку считаем несостоявшейся — нужен перезапуск
-          }
-        }
+            if (wasCal) tiltInvalidate();   // калибровка не завершена — ноль не валиден
+            tiltState = wasCal ? T_UNCAL : T_IDLE;
+  }
+}
+
 
       }
     }

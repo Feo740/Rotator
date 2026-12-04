@@ -188,6 +188,13 @@ void tiltStop(bool savePos) {
   tiltEnable(false);
 }
 
+void tiltInvalidate() {
+  pwmWrite(0, 0);
+  tiltSave(false, 0.0f, false);   // флаг «откалибровано» снимаем
+  tiltEnable(false);
+}
+
+
 // =================================================================
 // ГЛАВНЫЙ ЦИКЛ УЗЛА — вызывать из loop() каждый проход
 // =================================================================
@@ -262,11 +269,12 @@ void tiltService() {
     int cur = readCurrent(cw);
     int limit = (toEdge < TILT_SLOW_ZONE) ? TILT_STALL_CAL : TILT_STALL_RUN;
     if (stallCheck(cur, limit)) {
-      tiltStop(false);
+      tiltStop(true);       // позиция достоверна: мотор стоял, энкодер всё учёл
       tiltState = T_FAULT;
-      Serial.printf("[TILT] Токовый стоп в работе (%d), ШИМ снижен\n", cur);
+      Serial.printf("[TILT] Токовый стоп в работе (%d)\n", cur);
       ws.textAll("{\"cmd\":\"tiltState\",\"val\":3}");
     }
+
 
     // --- интеграция счётчика энкодера в угол ---
     tiltAngle += (float)encRead() / TILT_COUNTS_PER_DEG;
