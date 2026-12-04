@@ -5,6 +5,7 @@
 #include "web_page.h"      // страница здесь
 #include "storage.h"       // NVS-параметры
 #include "motor.h"         // драйвер TMC2160 (STEP/DIR/EN)
+#include "tilt.h"         // узел наклона: JGA25-370 + BTS7960, машина состояний
 
 // --- Настройки Wi-Fi ---
 const char* ssid = "Rotator";
@@ -19,6 +20,31 @@ float currentUstep = 0.5f;
 bool  microMode    = false;   // режим микрошага (для лога/будущей логики)
 
 bool  holdMode = false;
+
+// --- Наклон: синхронизация с страницей ---
+bool tiltBusy() {
+  return (tiltState == T_CAL_HOME || tiltState == T_CAL_BACK || tiltState == T_MOVE);
+}
+// Узлы делят одну плату и внимание оператора: пока калибруется наклон,
+// вращение не трогаем, и наоборот. Проверка в каждом обработчике.
+bool rotBusy() {
+  return (moving || scanning || holdMode);
+}
+
+// --- Отправка угла наклона на страницу ---
+void sendTiltPos() {
+  char buf[96];
+  // код состояния дублируем на страницу: 0 готов, 1 калибровка, 2 движение, 3 ошибка, 4 не откалиброван
+  int code = (tiltState == T_IDLE)    ? 0
+           : (tiltState == T_MOVE)    ? 2
+           : (tiltState == T_FAULT)   ? 3
+           : (tiltState == T_UNCAL)   ? 4 : 1;
+  snprintf(buf, sizeof(buf),
+           "{\"cmd\":\"tiltPos\",\"val\":%.1f,\"state\":%d,\"follow\":%d}",
+           tiltAngle, code, tiltFollow ? 1 : 0);
+  ws.textAll(buf);
+}
+
 
 // --- Отправка текущей позиции на страницу ---
 void sendPos() {
@@ -128,9 +154,14 @@ void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client,
         String cmd = doc["cmd"].as<String>();
         float val  = doc["val"].as<float>();
 
-        if (cmd == "cw")        { holdOff(false); rotate(val, true); }
-        else if (cmd == "ccw")  { holdOff(false); rotate(val, false); }
-        else if (cmd == "scan") { holdOff(false); val ? scanStart() : scanStop(); }
+        // --- Защита: пока наклон движется или калибруется, вращение не трогаем ---
+        if ((cmd == "cw" || cmd == "ccw" || cmd == "scan") && tiltBusy()) {
+          Serial.println("[SAFE] Наклон занят — команда вращения отклонена");
+        }
+        else if (cmd == "cw")        { holdOff(false); rotate(val, true); }
+        else if (cmd == "ccw")       { holdOff(false); rotate(val, false); }
+        else if (cmd == "scan")      { holdOff(false); val ? scanStart() : scanStop(); }
+
         else if (cmd == "hold") { val ? holdOn() : holdOff(true); }
         else if (cmd == "sspeed") { scanSpeed = val; scanUpdateParams(); }
         else if (cmd == "sangle") { scanAngle = val; scanUpdateParams(); }
@@ -140,6 +171,44 @@ void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client,
         else if (cmd == "ustep")      { currentUstep = val; }
         else if (cmd == "saveParams") { saveBaseParams(); }
         else if (cmd == "loadParams") { loadBaseParams(false); }
+
+                // ================= НАКЛОН =================
+        else if (cmd == "tiltCal") {
+          // Калибровка запрещена, пока занят вращение, и не запускается повторно
+          if (rotBusy()) {
+            Serial.println("[TILT] Калибровка отклонена: вращение занято");
+          } else if (tiltState == T_CAL_HOME || tiltState == T_CAL_BACK) {
+            Serial.println("[TILT] Калибровка уже идёт");
+          } else {
+            tiltCalibrate();
+          }
+        }
+        else if (cmd == "tiltSet") {
+          // Командное движение: угнать цель от потенциометра на заданный угол
+          // Работает только в готовом состоянии — в калибровке и при ошибке игнор
+          if (tiltState == T_IDLE && !rotBusy()) {
+            tiltFollow = false;            // отцепились от резистора оператора
+            tiltMoveTo(val);
+          } else {
+            Serial.println("[TILT] tiltSet отклонён: узел занят");
+          }
+        }
+        else if (cmd == "tiltFollow") {
+          // Возврат к слежению за потенциометром: цель = текущий угол резистора
+          if (tiltState == T_IDLE && !rotBusy()) {
+            tiltFollow = (val == 1);
+            if (tiltFollow) tiltTarget = tiltAngle;  // цель подтянем на следующем проходе
+          }
+        }
+        else if (cmd == "tiltStop") {
+          // Аварийная кнопка на странице: стоп, координату сохраняем
+          if (tiltState == T_MOVE || tiltState == T_CAL_HOME || tiltState == T_CAL_BACK) {
+            tiltStop(true);
+            tiltState = (tiltState == T_CAL_HOME || tiltState == T_CAL_BACK) ? T_UNCAL : T_IDLE;
+            // прерванную калибровку считаем несостоявшейся — нужен перезапуск
+          }
+        }
+
       }
     }
   }
@@ -165,6 +234,9 @@ void setup() {
   });
 
   loadBaseParams(true);   // применяем сохранённые значения без лишнего лога
+    tiltInit();               // пины, ШИМ, энкодер, чтение NVS: флаг moving и позиция
+  Serial.println("[TILT] Узел наклона инициализирован");
+
 
   ws.onEvent(onWsEvent);      // привязка обработчика
   server.addHandler(&ws);     // регистрация WebSocket на /ws
@@ -173,6 +245,9 @@ void setup() {
 }
 
 void loop() {
+    // --- Наклон: неблокирующий сервис каждый проход ---
+  tiltService();
+
   // --- Ручной поворот: остановка по времени (частота известна точно) ---
   if (moving) {
     float needMs = ((float)stepsToGo / (float)ROTATE_FREQ) * 1000.0f;
@@ -211,5 +286,7 @@ void loop() {
   if (millis() - lastPosMs >= 500) {
     lastPosMs = millis();
     sendPos();
+        sendTiltPos();          // угол наклона и статус — тем же тактом, 2 Гц
+
   }
 }

@@ -24,6 +24,23 @@ const char index_html[] PROGMEM = R"rawliteral(
         .btn-row { margin-top: 16px; }
     .btn-save { background: #2196f3; color: white; width: 96%; display: block; }
     .btn-load { background: #9e9e9e; color: white; width: 96%; display: block; margin-top: 6px; }
+        /* --- Наклон --- */
+    .tilt-block { border-top: 2px solid #ddd; margin-top: 20px; padding-top: 12px; }
+    #tilt-line  { font-weight: bold; margin: 4px 0 8px; font-size: 15px; }
+    #tilt-status { display: inline-block; padding: 2px 8px; border-radius: 4px;
+                   color: #fff; font-size: 13px; }
+    .st-ready   { background: #4caf50; }   /* готов */
+    .st-cal     { background: #ff9800; }   /* калибровка */
+    .st-move    { background: #2196f3; }   /* движение */
+    .st-fault   { background: #9c27b0; }   /* ошибка тока */
+    .st-uncal   { background: #607d8b; }   /* не откалиброван */
+    .btn-tilt-cal  { background: #2196f3; color: white; width: 45%; padding: 12px;
+                     font-size: 14px; margin: 4px 2%; }
+    .btn-tilt-stop { background: #f44336; color: white; width: 45%; padding: 12px;
+                     font-size: 14px; margin: 4px 2%; }
+    .btn-tilt-cal.active  { background: #ff9800; }
+    .btn-tilt-stop:disabled { background: #cccccc; }
+
     #pos-line { font-weight: bold; margin: 4px 0 8px; font-size: 15px; }
 
   </style>
@@ -57,6 +74,24 @@ const char index_html[] PROGMEM = R"rawliteral(
     <button id="btn-scan" class="btn-scan">SCAN (Сканирование)</button>
     <button id="btn-hold" class="btn-hold">HOLD (Стоп/Удержание)</button>
 
+        <!-- ================= НАКЛОН ================= -->
+    <div class="tilt-block">
+      <h3>Наклон датчика</h3>
+      <div id="tilt-line">Наклон: — град <span id="tilt-status" class="st-uncal">не откалиброван</span></div>
+
+      <div class="switch-row">
+        <span>Следить за ручкой оператора</span>
+        <label class="switch">
+          <input type="checkbox" id="tilt-follow" checked>
+          <span class="slider-sw"></span>
+        </label>
+      </div>
+
+      <button id="btn-tilt-cal"  class="btn-tilt-cal">Калибровка наклона</button>
+      <button id="btn-tilt-stop" class="btn-tilt-stop">Стоп наклона</button>
+    </div>
+
+
         <div class="slider-block">
       <label>Скорость сканирования, град/сек <span id="sspeed-val">10</span></label>
       <input type="range" id="sspeed" min="1" max="60" value="10" step="1">
@@ -75,6 +110,7 @@ const char index_html[] PROGMEM = R"rawliteral(
 
   <script>
   var ws = new WebSocket('ws://' + window.location.hostname + '/ws');
+  var tiltStateCode = 4;   // начальный статус систему перспектива до первого ответа платы
 
   ws.onopen = function() { console.log('WS connected'); };
   ws.onclose = function() { console.log('WS closed'); };
@@ -105,6 +141,28 @@ const char index_html[] PROGMEM = R"rawliteral(
         if (m.cmd === 'scanState') {
           document.getElementById('btn-scan').classList.toggle('active', m.val == 1);
         }
+        
+                if (m.cmd === 'tiltPos') {
+          // угол и статус: 0 готов, 1 калибровка, 2 движение, 3 ошибка, 4 не откалиброван
+          document.getElementById('tilt-line').childNodes[0].nodeValue =
+            'Наклон: ' + m.val.toFixed(1) + ' град ';
+          var st = document.getElementById('tilt-status');
+          var names = {0: ['готов', 'st-ready'],
+                       1: ['калибровка...', 'st-cal'],
+                       2: ['движение', 'st-move'],
+                       3: ['ОШИБКА ТОКА', 'st-fault'],
+                       4: ['требуется калибровка', 'st-uncal']};
+          var s = names[m.state] || names[4];
+          st.innerText = s[0];
+          st.className = s[1];
+          tiltStateCode = m.state;                     // для блокировки кнопок
+          document.getElementById('tilt-follow').checked = (m.follow == 1);
+          // калибровка завершена — снимаем фиксацию кнопки
+          if (m.state === 0) {
+            document.getElementById('btn-tilt-cal').classList.remove('active');
+          }
+        }
+
       } catch(e) {}
     };
 
@@ -162,6 +220,22 @@ const char index_html[] PROGMEM = R"rawliteral(
     document.getElementById('btn-load').addEventListener('click', function(e) {
       e.preventDefault(); send('loadParams', 0);
     });
+    // ================= НАКЛОН =================
+    document.getElementById('btn-tilt-cal').addEventListener('click', function(e) {
+      e.preventDefault();
+      if (tiltStateCode === 1) return;          // калибровка уже идёт — игнор
+      this.classList.add('active');             // визуальная фиксация до ответа платы
+      send('tiltCal', 1);
+    });
+    document.getElementById('btn-tilt-stop').addEventListener('click', function(e) {
+      e.preventDefault();
+      send('tiltStop', 0);
+    });
+    document.getElementById('tilt-follow').addEventListener('change', function(e) {
+      send('tiltFollow', this.checked ? 1 : 0);
+    });
+
+
 
     // Ползунки сканирования — шлют значение сразу при каждом сдвиге
     var sspeed = document.getElementById('sspeed');
