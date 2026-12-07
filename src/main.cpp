@@ -6,6 +6,7 @@
 #include "storage.h"       // NVS-параметры
 #include "motor.h"         // драйвер TMC2160 (STEP/DIR/EN)
 #include "tilt.h"         // узел наклона: JGA25-370 + BTS7960, машина состояний
+#include "version.h"
 
 // --- Настройки Wi-Fi ---
 const char* ssid = "Rotator";
