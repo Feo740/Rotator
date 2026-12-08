@@ -138,7 +138,7 @@ void tiltInit() {
   p.begin("tilt", true);
   bool wasMoving    = p.getBool("moving", false);
   bool wasCalibrated= p.getBool("cal",   false);
-  tiltAngle         = p.getFloat("pos",  0.0f);
+  tiltAngle         = wasCalibrated ? p.getFloat("pos", 0.0f) : 0.0f;  // читаем pos только если он валиден
   p.end();
 
   if (wasMoving) {

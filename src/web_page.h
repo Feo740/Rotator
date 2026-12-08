@@ -157,6 +157,31 @@ const char index_html[] PROGMEM = R"rawliteral(
       transform: translateX(26px);
       background: radial-gradient(circle at 35% 30%, #d8f0c0, #7ba05a 65%, #46603a);
     }
+        /* поле выбора файла: скрытый input + гравированная накладка */
+    #fw-file { position:absolute; width:1px; height:1px; opacity:0; }
+    .file-btn {
+      display:block; width:96%; margin:0 auto; padding:12px 6px; text-align:center;
+      font-family:inherit; font-size:13px; text-transform:uppercase; letter-spacing:1px;
+      color:#f0e9d2; cursor:pointer; border-radius:8px; border:1px solid #17140f;
+      background:linear-gradient(#6d675c, #46423a);
+      box-shadow:0 3px 0 #14110c, 0 5px 8px rgba(0,0,0,.45),
+                 inset 0 1px 0 rgba(255,255,255,.15);
+    }
+    .file-btn:active {
+      transform:translateY(2px);
+      box-shadow:0 1px 0 #14110c, inset 0 2px 6px rgba(0,0,0,.5);
+    }
+    .fw-file-name {
+      text-align:center; font-size:11px; letter-spacing:1px; margin:5px 0 2px;
+      color:#7a7057; text-shadow:0 1px 0 rgba(255,255,255,.5);
+    }
+
+    #ota-progress { height:10px; background:#1d1a16; border:1px solid #0c0a08;
+                    border-radius:5px; margin:6px 0; overflow:hidden;
+                    box-shadow: inset 0 2px 6px #000; }
+    #ota-bar { height:100%; width:0%; background: linear-gradient(#f3b83e,#b07414);
+               transition: width .25s; }
+    #btn-fw-up { margin-top: 8px; }
 
   </style>
 </head>
@@ -228,6 +253,25 @@ const char index_html[] PROGMEM = R"rawliteral(
       <button id="btn-tilt-stop" class="btn-tilt-stop">Стоп наклона</button>
     </div>
 
+    <!-- ================= ОБНОВЛЕНИЕ ПРОШИВКИ ================= -->
+    <div class="tilt-block">
+      <h3>Обновление прошивки</h3>
+      <div id="fw-line" class="counter">FW —</div>
+
+      <div id="ota-pend" style="display:none">
+        <div id="ota-pend-line" class="counter">Новая прошивка — подтвердите работу</div>
+        <button id="btn-fw-ok"   class="btn-save">Прошивка работает</button>
+        <button id="btn-fw-back" class="btn-load">Откатить</button>
+      </div>
+
+      <input type="file" id="fw-file" accept=".bin">
+      <label for="fw-file" class="file-btn">Выбрать файл .bin</label>
+      <div id="fw-file-name" class="fw-file-name">файл не выбран</div>
+      <button id="btn-fw-up" class="btn-save">Загрузить прошивку</button>
+
+      <div id="ota-progress"><div id="ota-bar"></div></div>
+    </div>
+
     <div class="btn-row">
       <button id="btn-save" class="btn-save">Сохранить как базовые</button>
       <button id="btn-load" class="btn-load">Загрузить базовые</button>
@@ -269,6 +313,28 @@ const char index_html[] PROGMEM = R"rawliteral(
         if (m.cmd === 'scanState') {
           document.getElementById('btn-scan').classList.toggle('active', m.val == 1);
         }
+                  if (m.cmd === 'fw') {
+          document.getElementById('fw-line').innerText =
+            'FW ' + m.ver + ' · сборка ' + m.build + ' · раздел ' + m.part;
+          var pb = document.getElementById('ota-pend');
+          if (m.pend == 1) {
+            pb.style.display = 'block';
+            document.getElementById('ota-pend-line').innerText =
+              'Новая прошивка — подтвердите работу (осталось ' + m.left + ' с)';
+          } else {
+            pb.style.display = 'none';
+          }
+        }
+        if (m.cmd === 'otaProg') {
+          document.getElementById('ota-progress').style.display = 'block';
+          document.getElementById('ota-bar').style.width = m.val + '%';
+        }
+        if (m.cmd === 'otaDone') {
+          var t = (m.val == 2) ? 'Откат выполнен — перезагрузка...'
+                               : 'Загрузка завершена — перезагрузка...';
+          document.getElementById('ota-pend-line').innerText = t;
+        }
+
         if (m.cmd === 'tiltState') {
           tiltStateCode = m.val;   // 0 готов, 3 ошибка — мгновенно, между тактами tiltPos
         }
@@ -364,6 +430,42 @@ const char index_html[] PROGMEM = R"rawliteral(
     });
     document.getElementById('tilt-follow').addEventListener('change', function(e) {
       send('tiltFollow', this.checked ? 1 : 0);
+    });
+    // ================= ОБНОВЛЕНИЕ ПРОШИВКИ =================
+    document.getElementById('btn-fw-ok').addEventListener('click', function(e) {
+      e.preventDefault(); send('fwConfirm', 1);
+    });
+    document.getElementById('btn-fw-back').addEventListener('click', function(e) {
+      e.preventDefault();
+      if (confirm('Откатиться на предыдущую прошивку?')) send('fwRollback', 1);
+    });
+    document.getElementById('fw-file').addEventListener('change', function() {
+      document.getElementById('fw-file-name').innerText =
+        this.files.length ? this.files[0].name : 'файл не выбран';
+    });
+
+    document.getElementById('btn-fw-up').addEventListener('click', function(e) {
+      e.preventDefault();
+      var f = document.getElementById('fw-file').files[0];
+      if (!f) { alert('Сначала выберите файл .bin'); return; }
+      var fd = new FormData();
+      fd.append('firmware', f, f.name);
+      var xhr = new XMLHttpRequest();
+      xhr.open('POST', '/update');
+      xhr.upload.onprogress = function(ev) {
+        if (ev.lengthComputable) {
+          var pct = Math.round(100 * ev.loaded / ev.total);
+          document.getElementById('ota-progress').style.display = 'block';
+          document.getElementById('ota-bar').style.width = pct + '%';
+        }
+      };
+      xhr.onload = function() {
+        if (xhr.status !== 200) {
+          alert('Ошибка загрузки: ' + xhr.responseText);
+          document.getElementById('ota-progress').style.display = 'none';
+        }
+      };
+      xhr.send(fd);
     });
 
 

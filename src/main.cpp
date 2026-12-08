@@ -6,6 +6,7 @@
 #include "storage.h"       // NVS-параметры
 #include "motor.h"         // драйвер TMC2160 (STEP/DIR/EN)
 #include "tilt.h"         // узел наклона: JGA25-370 + BTS7960, машина состояний
+#include "ota.h"          // обновление прошивки по Wi-Fi, окно подтверждения
 #include "version.h"
 
 // --- Настройки Wi-Fi ---
@@ -140,6 +141,7 @@ void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client,
     Serial.printf("[WS] Client #%u connected\n", client->id());
     loadBaseParams(true);   // страница при подключении получает актуальные параметры
     sendPos();              // и текущую позицию вала
+    sendFwInfo();          // версия и раздел — для шильдика страницы
     return;
   }
   if (type == WS_EVT_DATA) {
@@ -209,6 +211,9 @@ void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client,
             tiltState = wasCal ? T_UNCAL : T_IDLE;
   }
 }
+        else if (cmd == "fwConfirm")  { otaConfirm(); sendFwInfo(); }
+        else if (cmd == "fwRollback") { otaRollback(); }
+
 
 
       }
@@ -218,6 +223,8 @@ void onWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client,
 
 void setup() {
   Serial.begin(115200);
+    otaBootCheck();         // BOOT зажат при старте -> уходим на factory
+
   Serial.println("\n[Rotator] Boot");
 
   motorInit();
@@ -242,6 +249,8 @@ void setup() {
 
   ws.onEvent(onWsEvent);      // привязка обработчика
   server.addHandler(&ws);     // регистрация WebSocket на /ws
+    otaInit(server);        // регистрация POST /update
+  otaPendingStart();      // если предыдущее обновление не подтверждено — окно 3 минуты
   server.begin();
   Serial.println("[Rotator] Web server started");
 }
@@ -249,6 +258,7 @@ void setup() {
 void loop() {
     // --- Наклон: неблокирующий сервис каждый проход ---
   tiltService();
+  otaService();
 
   // --- Ручной поворот: остановка по времени (частота известна точно) ---
   if (moving) {
